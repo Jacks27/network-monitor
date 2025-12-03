@@ -17,9 +17,41 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
 import time
 import re
 from concurrent.futures import ThreadPoolExecutor
-
+from dotenv import load_dotenv
+import os
 app = Flask(__name__)
 metrics = PrometheusMetrics(app, path=None)   # disable default /metrics
+# load .enc file
+load_dotenv()
+
+def load_hosts_from_env():
+    hosts_raw = os.getenv("HOSTS", "")
+    if not hosts_raw:
+        print("ERROR: HOSTS not found in .env file!")
+        return {}
+    
+    hosts = {}
+    for pair in hosts_raw.split(","):
+        if ":" not in pair:
+            continue
+        name, ip = pair.strip().split(":", 1)
+        hosts[name.strip()] = ip.strip()
+    
+    print(f"Loaded {len(hosts)} hosts from .env")
+    return hosts
+
+# Use it
+hosts_to_ping = load_hosts_from_env()
+
+# Optional: fallback if .env is missing
+if not hosts_to_ping:
+    print("No hosts loaded! Using emergency fallback...")
+    hosts_to_ping = {'base.HQ': '41.139.176.50'}  # at least one
+
+# Also load other settings
+PING_COUNT = int(os.getenv("PING_COUNT", 10))
+INTERVAL = int(os.getenv("PING_INTERVAL", 30))
+
 
 # === Custom Prometheus Gauges (raw – works perfectly) ===
 latency_gauge = Gauge('network_ping_latency_ms', 'Average ping latency in ms', ['host'])
@@ -27,26 +59,12 @@ loss_gauge    = Gauge('network_packet_loss_percent', 'Packet loss %', ['host'])
 jitter_gauge  = Gauge('network_ping_jitter_ms', 'Ping jitter in ms', ['host'])
 online_gauge  = Gauge('network_host_online', '1 = reachable', ['host'])
 
-hosts_to_ping = {
-    'base.HQ'        : '41.139.176.50',
-    'mumberes'       : '192.168.2.1',
-    'mogotio'        : '192.168.3.1',
-    'emining'        : '192.168.4.1',
-    'esageri'        : '192.168.5.1',
-    'kabarnet'       : '192.168.6.1',
-    'kambi ya moto'  : '192.168.7.1',
-    'flax'           : '192.168.8.1',
-    'marigat'        : '192.168.9.1',
-    'kapsabet'       : '192.168.11.1',
-    'nakuru'         : '192.168.12.1',
-    'kitale'         : '192.168.13.1'
-}
+
 
 ping_results = {}
 ping_stats   = {}
 stats_lock   = Lock()
-PING_COUNT   = 10
-INTERVAL     = 30
+
 
 def ping(ip):
     param = '-n' if platform.system().lower() == 'windows' else '-c'
